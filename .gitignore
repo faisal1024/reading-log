@@ -1,0 +1,5 @@
+ios/build/
+ios/ReadingLog.xcodeproj/
+*.p8
+.DS_Store
+ReadingLog-iOS.zip

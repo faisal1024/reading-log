@@ -1,0 +1,23 @@
+# Compiles the app on every push so mistakes show up before an upload. No signing needed.
+name: iOS build check
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Build for the simulator
+        working-directory: ios
+        env:
+          TEAM_ID: ""
+          BUNDLE_ID: com.example.readinglog
+        run: |
+          xcodegen generate
+          xcodebuild -project ReadingLog.xcodeproj -scheme ReadingLog -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build | tail -40
+          test ${PIPESTATUS[0]} -eq 0
