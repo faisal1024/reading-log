@@ -6,8 +6,15 @@ struct StatsView: View {
     @Environment(GoalStore.self) private var goalStore
     @Query private var sessions: [ReadingSession]
     @Query private var books: [Book]
+    #if DEBUG
+    // Screenshots: launch with -statsPeriod Month
+    @State private var kind: PeriodKind = PeriodKind(rawValue: UserDefaults.standard.string(forKey: "statsPeriod") ?? "") ?? .week
+    #else
     @State private var kind: PeriodKind = .week
+    #endif
     @State private var offset = 0
+    /// Label of the bar being pressed.
+    @State private var pressed: String?
 
     var body: some View {
         let period = Calc.period(kind, offset: offset, sessions: sessions)
@@ -61,11 +68,39 @@ struct StatsView: View {
             Figure(value: fmtMinutes(t.minutes), label: "time read", highlight: true),
             Figure(value: "\(t.pages)", label: "pages"),
             Figure(value: "\(Calc.finished(books, p.start, p.end))", label: "books finished"),
-            Figure(value: elapsedDays > 0 ? fmtMinutes(t.minutes / elapsedDays) : "0m", label: "daily average"),
             Figure(value: "\(t.days) / \(elapsedDays)", label: "days read"),
-            Figure(value: plural(streak.current, "day"), label: "streak · best \(streak.best)"),
+            Figure(value: plural(streak.current, "day"), label: "current streak"),
+            Figure(value: plural(streak.best, "day"), label: "best streak"),
         ]
-        return LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 16) {
+        func perDay(_ total: Int) -> Int { elapsedDays > 0 ? Int((Double(total) / Double(elapsedDays)).rounded()) : 0 }
+        return VStack(spacing: 16) {
+            HStack(spacing: 12) {
+                average(perDay(t.minutes), "minutes a day", icon: "clock.fill", color: .gold)
+                average(perDay(t.pages), "pages a day", icon: "book.pages.fill", color: .good)
+            }
+            figureGrid(items)
+        }
+    }
+
+    private func average(_ value: Int, _ label: String, icon: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(color).frame(width: 16, height: 16)
+                Text("Average").foregroundStyle(.secondary)
+            }
+            .font(.caption.weight(.semibold))
+            Text("\(value)").font(.serif(.largeTitle))
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .background(Color.card, in: RoundedRectangle(cornerRadius: 18))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Average \(value) \(label)")
+    }
+
+    private func figureGrid(_ items: [Figure]) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 16) {
             ForEach(items) { item in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.value).font(.serif(.title2)).foregroundStyle(item.highlight ? Color.gold : .primary)
@@ -89,7 +124,9 @@ struct StatsView: View {
                 BarMark(x: .value("When", b.label), y: .value("Minutes", b.minutes))
                     .foregroundStyle(goal > 0 && b.minutes >= goal ? Color.gold : Color.bar)
                     .cornerRadius(4)
-                    .opacity(b.isCurrent || b.minutes > 0 ? 1 : 0.6)
+                    .opacity(pressed == nil || pressed == b.label ? 1 : 0.35)
+                    .accessibilityLabel(bucketTitle(b, p.kind))
+                    .accessibilityValue("\(plural(b.minutes, "minute")), \(plural(b.pages, "page"))")
             }
             if goal > 0 {
                 RuleMark(y: .value("Goal", goal))
@@ -101,6 +138,21 @@ struct StatsView: View {
                     }
             }
         }
+        .chartXSelection(value: $pressed)
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                if let b = p.buckets.first(where: { $0.label == pressed }),
+                   let x = proxy.position(forX: b.label), let plot = proxy.plotFrame {
+                    let half: CGFloat = 80
+                    let center = geo[plot].minX + x
+                    DayPopup(title: bucketTitle(b, p.kind), minutes: b.minutes, pages: b.pages)
+                        .frame(width: half * 2)
+                        .position(x: min(max(center, half), geo.size.width - half), y: 24)
+                }
+            }
+            .allowsHitTesting(false)
+        }
+        .sensoryFeedback(.selection, trigger: pressed) { _, new in new != nil }
         .chartXAxis {
             AxisMarks(values: labels) { _ in AxisValueLabel() }
         }
@@ -112,6 +164,11 @@ struct StatsView: View {
         }
         .frame(height: 220)
         .accessibilityLabel("Minutes read per \(p.kind == .year ? "month" : "day")")
+    }
+
+    private func bucketTitle(_ b: Bucket, _ kind: PeriodKind) -> String {
+        kind == .year ? b.start.formatted(.dateTime.month(.wide).year())
+                      : b.start.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day())
     }
 
     @ViewBuilder private func byBook(_ p: Period) -> some View {
@@ -144,6 +201,31 @@ struct StatsView: View {
                 }
             }
         }
+    }
+}
+
+/// Shown above the chart while a bar is pressed.
+struct DayPopup: View {
+    let title: String
+    let minutes: Int
+    let pages: Int
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            if minutes == 0 && pages == 0 {
+                Text("No reading").font(.subheadline.weight(.semibold))
+            } else {
+                Text("\(fmtMinutes(minutes)) · \(plural(pages, "page"))")
+                    .font(.subheadline.weight(.bold)).monospacedDigit()
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.7)
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.25)))
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
     }
 }
 

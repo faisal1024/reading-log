@@ -26,6 +26,16 @@ struct ReadingLogApp: App {
 struct RootView: View {
     @Environment(Router.self) private var router
     @Environment(Toaster.self) private var toaster
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.modelContext) private var modelContext
+    @Query private var sessions: [ReadingSession]
+    @AppStorage(ReadingReminders.enabledKey) private var remindersOn = true
+
+    /// Anything logged for today (minutes or pages)?
+    private var readToday: Bool {
+        let today = Calc.day(.now)
+        return sessions.contains { Calc.day($0.day) == today && ($0.minutes > 0 || $0.pages > 0) }
+    }
 
     var body: some View {
         @Bindable var nav = router
@@ -46,6 +56,7 @@ struct RootView: View {
         .sheet(item: $nav.sheet) { sheet in
             switch sheet {
             case .log(let draft): LogSheet(draft: draft)
+            case .finish(let draft): FinishSheet(draft: draft)
             case .book(let book): BookEditor(book: book)
             case .goals: GoalsSheet()
             }
@@ -63,5 +74,14 @@ struct RootView: View {
             }
         }
         .animation(.snappy, value: toaster.message)
+        // Rebuild the 6 PM / 8 PM reminders when the app opens, when today's log
+        // changes, or when the switch in Settings is flipped.
+        #if DEBUG
+        .task { SampleData.seedIfAsked(modelContext, router: router) }
+        #endif
+        .task(id: "\(readToday)-\(remindersOn)-\(scenePhase == .active)") {
+            guard scenePhase == .active else { return }
+            await ReadingReminders.refresh(readToday: readToday)
+        }
     }
 }

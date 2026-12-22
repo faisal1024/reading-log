@@ -56,7 +56,7 @@ struct CoverView: View {
                     }
                 }
                 .foregroundStyle(.white)
-                .padding(compact ? 5 : 14)
+                .padding(compact ? 4 : 14)
                 .padding(.leading, compact ? 4 : 8)
             }
             .overlay {

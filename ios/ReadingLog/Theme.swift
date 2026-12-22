@@ -27,6 +27,7 @@ extension Color {
     static let gold = Color(light: 0xd09a1e, dark: 0xe8bf4a)      // gold accent
     static let goldInk = Color(hex: 0x241900)                      // text on gold
     static let goldBright = Color(hex: 0xf6dc8a)                   // goal reached
+    static let pageMint = Color(hex: 0x8fd9b6)                     // pages, next to gold for time
     static let bar = Color(light: 0x1e4d3b, dark: 0x6fcf97)       // progress bars and chart
     static let card = Color(light: 0xf2f6f1, dark: 0x142a20)
     static let appBG = Color(light: 0xffffff, dark: 0x0b1712)

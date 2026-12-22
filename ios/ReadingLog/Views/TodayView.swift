@@ -49,35 +49,25 @@ struct TodayView: View {
         let today = Calc.day(.now)
         let tomorrow = Calc.cal.date(byAdding: .day, value: 1, to: today)!
         let t = Calc.totals(sessions, today, tomorrow)
-        let goal = goalStore.goals.dayMinutes
-        let progress = goal > 0 ? Double(t.minutes) / Double(goal) : (t.minutes > 0 ? 1 : 0)
+        let g = goalStore.goals
         let streak = Calc.streaks(sessions).current
-        let headline = goal > 0 && t.minutes >= goal ? "Goal reached today" : (t.minutes > 0 ? "Keep going" : "Today’s reading")
+        let hasGoal = g.dayMinutes > 0 || g.dayPages > 0
+        let reached = hasGoal && t.minutes >= g.dayMinutes && t.pages >= g.dayPages
+        let headline = reached ? "Goal reached today" : (t.minutes > 0 || t.pages > 0 ? "Keep going" : "Today’s reading")
 
-        return VStack(alignment: .leading, spacing: 22) {
+        return VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(headline).font(.serif(.largeTitle))
                 Text(Date.now.formatted(.dateTime.weekday(.wide).month(.wide).day()))
                     .foregroundStyle(Color.mist)
             }
-            HStack(spacing: 24) {
-                ZStack {
-                    Ring(progress: progress, color: progress >= 1 ? Color.goldBright : .gold)
-                    VStack(spacing: 2) {
-                        Text("\(t.minutes)").font(.system(size: 46, weight: .bold, design: .serif))
-                        Text(goal > 0 ? "of \(goal) min" : "minutes").font(.footnote).foregroundStyle(Color.mist)
-                    }
-                }
-                .frame(width: 160, height: 160)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(t.minutes) of \(goal) minutes read today")
-
-                VStack(alignment: .leading, spacing: 14) {
-                    fact(plural(streak, "day"), "current streak")
-                    fact("\(t.pages)", "pages today")
-                    fact("\(reading.count)", reading.count == 1 ? "book on the go" : "books on the go")
-                }
-                Spacer(minLength: 0)
+            HStack(alignment: .top, spacing: 16) {
+                DayRing(value: t.minutes, goal: g.dayMinutes, unit: "min", name: "minutes", color: .gold)
+                DayRing(value: t.pages, goal: g.dayPages, unit: t.pages == 1 ? "page" : "pages", name: "pages", color: .pageMint)
+            }
+            HStack(spacing: 16) {
+                fact(plural(streak, "day"), "current streak")
+                fact("\(reading.count)", reading.count == 1 ? "book on the go" : "books on the go")
             }
             TimerCard()
         }
@@ -90,10 +80,11 @@ struct TodayView: View {
     }
 
     private func fact(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             Text(value).font(.serif(.title2))
             Text(label).font(.footnote).foregroundStyle(Color.mist)
         }
+        .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
 
@@ -115,6 +106,111 @@ struct TodayView: View {
             }
         }
         .padding(.horizontal, 20)
+    }
+}
+
+/// Today's minutes or pages in a ring that fills toward the daily goal.
+struct DayRing: View {
+    let value: Int
+    let goal: Int
+    let unit: String
+    let name: String
+    let color: Color
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack {
+                Ring(progress: goal > 0 ? Double(value) / Double(goal) : 0, color: color, lineWidth: 11)
+                VStack(spacing: 0) {
+                    Text("\(value)").font(.system(size: 36, weight: .bold, design: .serif))
+                        .lineLimit(1).minimumScaleFactor(0.5)
+                    Text(unit).font(.footnote).foregroundStyle(Color.mist)
+                }
+                .padding(.horizontal, 20)
+            }
+            .frame(maxWidth: 116)
+            .aspectRatio(1, contentMode: .fit)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(goal > 0 ? "\(value) of \(goal) \(name) read today" : "\(value) \(name) read today")
+            if goal > 0 {
+                Text(value >= goal ? "Goal of \(goal) reached" : "Goal \(goal)")
+                    .font(.footnote).foregroundStyle(Color.mist)
+                    .frame(minHeight: 32)
+                    .accessibilityHidden(true)
+            } else {
+                Button("Set a goal") { router.sheet = .goals }
+                    .font(.footnote.weight(.semibold)).foregroundStyle(color)
+                    .buttonStyle(.plain)
+                    .frame(minWidth: 88, minHeight: 32)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Set a daily \(name) goal")
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// A sideways row of small covers; tap one to choose the book being timed.
+struct BookPickerRow: View {
+    let books: [Book]
+    let current: Book?
+    @Environment(ReadingTimer.self) private var timer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !books.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(books) { b in cover(b).id(b.uid) }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                    }
+                    // Let covers scroll to the card's edges.
+                    .padding(.horizontal, -20)
+                    .onAppear { if let id = timer.bookID { proxy.scrollTo(id, anchor: .center) } }
+                    .onChange(of: timer.bookID) { _, id in
+                        if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+                    }
+                }
+            }
+            HStack(spacing: 4) {
+                Text(current?.title ?? (books.isEmpty ? "No particular book" : "Tap a book to choose it"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(current == nil ? Color.mist : .white)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if current != nil {
+                    Button { timer.select(nil) } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(Color.mist)
+                            .frame(width: 44, height: 36, alignment: .trailing)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Time without a book")
+                }
+            }
+            .frame(minHeight: 36)
+        }
+        .sensoryFeedback(.selection, trigger: timer.bookID)
+    }
+
+    private func cover(_ b: Book) -> some View {
+        let selected = timer.bookID == b.uid
+        return Button { timer.select(b.uid, title: b.title) } label: {
+            CoverView(book: b, compact: true)
+                .frame(width: 60)
+                .overlay {
+                    UnevenRoundedRectangle(topLeadingRadius: 5, bottomLeadingRadius: 5, bottomTrailingRadius: 9, topTrailingRadius: 9)
+                        .strokeBorder(selected ? Color.gold : .clear, lineWidth: 3)
+                        .padding(-5)
+                }
+                .opacity(selected || current == nil ? 1 : 0.6)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -188,34 +284,21 @@ struct TimerCard: View {
     var body: some View {
         let reading = books.filter { $0.shelf == .reading }
         let current = books.first { $0.uid == timer.bookID }
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Reading timer").font(.subheadline).foregroundStyle(Color.mist)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                Text(clockString(timer.elapsed(at: context.date)))
-                    .font(.system(size: 60, weight: .bold, design: .serif))
-                    .monospacedDigit()
-                    .foregroundStyle(timer.isRunning ? Color.gold : .white)
-                    .contentTransition(.numericText())
-            }
-            .accessibilityAddTraits(.updatesFrequently)
-            Menu {
-                Button("No particular book") { timer.select(nil) }
-                ForEach(reading) { b in
-                    Button(b.title) { timer.select(b.uid) }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Reading timer").font(.subheadline).foregroundStyle(Color.mist)
+                Spacer()
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    Text(clockString(timer.elapsed(at: context.date)))
+                        .font(.system(size: 44, weight: .bold, design: .serif))
+                        .monospacedDigit()
+                        .foregroundStyle(timer.isRunning ? Color.gold : .white)
+                        .contentTransition(.numericText())
                 }
-            } label: {
-                HStack {
-                    Image(systemName: "book.closed.fill")
-                    Text(current?.title ?? "No particular book").lineLimit(1)
-                    Spacer()
-                    Image(systemName: "chevron.up.chevron.down").font(.footnote)
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 48)
-                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityAddTraits(.updatesFrequently)
             }
-            .accessibilityLabel("Book being timed: \(current?.title ?? "none")")
+            BookPickerRow(books: reading, current: current)
+            PageCounter(book: current)
             HStack(spacing: 10) {
                 Button(timer.isRunning ? "Pause" : (timer.hasTime ? "Resume" : "Start")) {
                     timer.isRunning ? timer.pause() : timer.start()
@@ -223,7 +306,7 @@ struct TimerCard: View {
                 .buttonStyle(PillStyle(variant: .primary, fill: true))
                 Button("Finish & log") { Reading.finishTimer(timer, router: router, ctx: ctx) }
                     .buttonStyle(PillStyle(variant: .onDark, fill: true))
-                    .disabled(!timer.hasTime)
+                    .disabled(!timer.hasProgress)
                 Button {
                     timer.reset()
                     toaster.show("Timer reset")
@@ -231,13 +314,81 @@ struct TimerCard: View {
                     Image(systemName: "arrow.counterclockwise")
                 }
                 .buttonStyle(PillStyle(variant: .onDark))
-                .disabled(!timer.hasTime)
+                .disabled(!timer.hasProgress)
                 .accessibilityLabel("Reset timer")
             }
         }
-        .padding(20)
+        .padding(.horizontal, 20).padding(.vertical, 14)
         .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
         .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.14)))
+    }
+}
+
+/// Count pages as you read: +1 per page, − to undo a mis-tap,
+/// tap the page number to type the page you're on.
+struct PageCounter: View {
+    let book: Book?
+    @Environment(ReadingTimer.self) private var timer
+    @State private var editing = false
+    @State private var pageText = ""
+
+    private var title: String {
+        guard let b = book else { return plural(timer.pages, "page") }
+        let page = b.currentPage + timer.pages
+        return b.totalPages > 0 ? "Page \(page) of \(b.totalPages)" : "Page \(page)"
+    }
+
+    private var subtitle: String {
+        if timer.pages > 0 { return book == nil ? "this session" : "+\(timer.pages) this session" }
+        return book == nil ? "Tap +1 for each page" : "Tap +1 per page · tap here to type"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                if let b = book {
+                    pageText = "\(b.currentPage + timer.pages)"
+                    editing = true
+                }
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).monospacedDigit().foregroundStyle(.white)
+                        .contentTransition(.numericText())
+                    Text(subtitle).font(.caption).foregroundStyle(Color.mist).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(subtitle)")
+            .accessibilityHint(book == nil ? "" : "Type the page you're on")
+
+            Button { withAnimation(.snappy) { timer.addPages(-1) } } label: {
+                Image(systemName: "minus").frame(minWidth: 20)
+            }
+            .buttonStyle(PillStyle(variant: .onDark))
+            .disabled(timer.pages == 0)
+            .accessibilityLabel("One page less")
+
+            Button { withAnimation(.snappy) { timer.addPages(1) } } label: {
+                Text("+1").font(.headline).frame(minWidth: 36)
+            }
+            .buttonStyle(PillStyle(variant: .primary))
+            .accessibilityLabel("Add one page")
+        }
+        .padding(.leading, 14).padding(.trailing, 6)
+        .frame(minHeight: 60)
+        .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+        .sensoryFeedback(.selection, trigger: timer.pages)
+        .alert("What page are you on?", isPresented: $editing) {
+            TextField("Page", text: $pageText).keyboardType(.numberPad)
+            Button("Set") {
+                if let p = Int(pageText), let b = book { timer.setPages(p - b.currentPage) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("You started this session on page \(book?.currentPage ?? 0).")
+        }
     }
 }
 

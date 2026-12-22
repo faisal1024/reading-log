@@ -11,6 +11,7 @@ struct Bucket: Identifiable {
     let start: Date
     let end: Date
     var minutes = 0
+    var pages = 0
     var isCurrent = false
 }
 
@@ -136,6 +137,7 @@ enum Calc {
         for s in sessions where inRange(s.day, start, end) {
             if let i = buckets.firstIndex(where: { inRange(s.day, $0.start, $0.end) }) {
                 buckets[i].minutes += s.minutes
+                buckets[i].pages += s.pages
             }
         }
         for i in buckets.indices { buckets[i].isCurrent = inRange(now, buckets[i].start, buckets[i].end) }
