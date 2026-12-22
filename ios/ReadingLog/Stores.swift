@@ -103,7 +103,7 @@ final class ReadingTimer {
 
 struct Goals: Codable, Equatable {
     var dayMinutes = 30
-    var dayPages = 0
+    var dayPages = 20
     var monthMinutes = 900
     var monthPages = 0
     var monthBooks = 2
@@ -123,6 +123,17 @@ final class GoalStore {
             goals = g
         } else {
             goals = Goals()
+        }
+        // Goals saved before the pages ring existed have no page goal: give them the
+        // default once. Setting it back to 0 afterwards sticks.
+        let migrated = "goals.dayPagesDefaulted"
+        if !UserDefaults.standard.bool(forKey: migrated) {
+            UserDefaults.standard.set(true, forKey: migrated)
+            if goals.dayPages == 0 {
+                var g = goals
+                g.dayPages = Goals().dayPages
+                update(g)
+            }
         }
     }
 
